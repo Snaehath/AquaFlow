@@ -1,95 +1,75 @@
+import { AlertOctagon, Droplets, Info } from "lucide-react-native";
 import React from "react";
-import { View, Text, Pressable, Image } from "react-native";
-import { X, CheckCircle, AlertOctagon, Info } from "lucide-react-native";
-import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { useToastStore } from "@/store/toastStore";
+import { Pressable, Text, View } from "react-native";
+import Animated, { FadeOutUp, ZoomIn } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import CelPressable, { CEL_EDGE } from "@/components/ui/CelPressable";
+import { COLORS } from "@/constants";
+import { ToastVariant, useToastStore } from "@/store/toastStore";
 
-export const Toast: React.FC = () => {
-  const { toast, dismissToast } = useToastStore();
+const VARIANTS: Record<
+  ToastVariant,
+  { bg: string; icon: typeof Info; iconColor: string }
+> = {
+  default: { bg: "bg-white", icon: Info, iconColor: COLORS.primary },
+  success: { bg: "bg-white", icon: Droplets, iconColor: COLORS.primary },
+  destructive: {
+    bg: "bg-red-50",
+    icon: AlertOctagon,
+    iconColor: COLORS.danger,
+  },
+};
+
+/** Cel "speech bubble" toast. Tap anywhere on it to dismiss. */
+export const Toast = () => {
+  const toast = useToastStore((s) => s.toast);
+  const dismissToast = useToastStore((s) => s.dismissToast);
+  const insets = useSafeAreaInsets();
 
   if (!toast) return null;
 
-  const { title, description, variant = "default", action, icon: CustomIcon, image } = toast;
-
-  // Color mapping based on variant
-  let bgClass = "bg-white border-zinc-200";
-  let titleClass = "text-zinc-900";
-  let descClass = "text-zinc-500";
-  let Icon = Info;
-  let iconColor = "#71717a";
-
-  if (variant === "success") {
-    bgClass = "bg-white border-sky-200";
-    titleClass = "text-sky-950";
-    descClass = "text-sky-700";
-    Icon = CheckCircle;
-    iconColor = "#0ea5e9";
-  } else if (variant === "destructive") {
-    bgClass = "bg-red-50 border-red-200";
-    titleClass = "text-red-950";
-    descClass = "text-red-700";
-    Icon = AlertOctagon;
-    iconColor = "#ef4444";
-  }
+  const { title, description, variant = "default", action } = toast;
+  const { bg, icon: Icon, iconColor } = VARIANTS[variant];
 
   return (
     <Animated.View
-      entering={FadeIn.duration(250)}
-      exiting={FadeOut.duration(200)}
-      className="absolute top-14 left-6 right-6 z-50 shadow-xl rounded-xl"
+      key={toast.id}
+      entering={ZoomIn.springify().damping(14)}
+      exiting={FadeOutUp.duration(200)}
+      accessibilityLiveRegion="polite"
+      accessibilityRole="alert"
+      style={{ top: insets.top + 8 }}
+      className="absolute left-6 right-6 z-50"
     >
-      <View
-        className={`flex-row items-center justify-between p-4 rounded-xl border ${bgClass}`}
+      <Pressable
+        onPress={dismissToast}
+        accessibilityHint="Dismiss"
+        className={`flex-row items-center px-4 py-3 rounded-2xl ${CEL_EDGE} ${bg}`}
       >
-        <View className="flex-row items-center flex-1 mr-3">
-          {image ? (
-            <Image
-              source={image}
-              style={{ width: 40, height: 40, marginRight: 12 }}
-              resizeMode="contain"
-            />
-          ) : CustomIcon ? (
-            <View className="mr-3">
-              <CustomIcon size={20} color={iconColor} />
-            </View>
-          ) : (
-            <View className="mt-0.5 mr-3">
-              <Icon size={18} color={iconColor} />
-            </View>
-          )}
-          <View className="flex-1">
-            <Text className={`font-semibold text-sm ${titleClass}`}>{title}</Text>
-            {description && (
-              <Text className={`text-xs mt-1 ${descClass}`}>{description}</Text>
-            )}
-          </View>
+        <View className="w-8 h-8 rounded-full bg-sky-50 border-2 border-sky-900 items-center justify-center mr-3">
+          <Icon size={15} color={iconColor} strokeWidth={2.6} />
         </View>
-
-        <View className="flex-row items-center gap-2">
-          {action && (
-            <Pressable
-              onPress={() => {
-                action.onPress();
-                dismissToast();
-              }}
-              className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 active:bg-zinc-100"
-            >
-              <Text className="text-zinc-700 font-medium text-xs">
-                {action.label}
-              </Text>
-            </Pressable>
-          )}
-
-          <Pressable
-            onPress={dismissToast}
-            className="p-1 rounded-full hover:bg-zinc-100 active:bg-zinc-200"
+        <View className="flex-1">
+          <Text className="text-sky-950 font-black text-sm">{title}</Text>
+          {description ? (
+            <Text className="text-sky-700 text-xs mt-0.5">{description}</Text>
+          ) : null}
+        </View>
+        {action ? (
+          <CelPressable
+            onPress={() => {
+              action.onPress();
+              dismissToast();
+            }}
+            accessibilityRole="button"
+            className="ml-3 px-3 py-1.5 rounded-xl bg-sky-100"
           >
-            <X size={16} color="#a1a1aa" />
-          </Pressable>
-        </View>
-      </View>
+            <Text className="text-sky-900 font-black text-xs">
+              {action.label}
+            </Text>
+          </CelPressable>
+        ) : null}
+      </Pressable>
     </Animated.View>
   );
 };
-
-export default Toast;

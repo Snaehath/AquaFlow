@@ -1,32 +1,19 @@
 export type BeverageType = "water" | "coffee" | "tea" | "juice" | "electrolyte";
-export type ContainerType = "bottle" | "cup" | "glass" | "flask";
+export type ActivityLevel = 1 | 1.2 | 1.5;
+export type TempUnit = "C" | "F";
 
-export interface BeverageConfig {
-  type: BeverageType;
-  label: string;
-  color: string;
-  container: ContainerType;
-}
-
-export type HydrationLog = {
+export interface HydrationLog {
   id: string;
   amount: number;
   type: BeverageType;
   timestamp: number;
-};
+}
 
-export type WeatherState = {
-  temp: number;
-  city: string;
-  condition: string;
-};
-
-export type UserProfile = {
+export interface UserProfile {
   weight: number;
-  activityLevel: 1 | 1.2 | 1.5;
-  gender: "male" | "female" | "other";
-  tempUnit: "C" | "F";
-};
+  activityLevel: ActivityLevel;
+  tempUnit: TempUnit;
+}
 
 export interface QuickPreset {
   id: string;
@@ -36,7 +23,13 @@ export interface QuickPreset {
 }
 
 export interface DailyHistoryEntry {
+  /** Local calendar date, YYYY-MM-DD */
   date: string;
   volume: number;
 }
 
+export interface WeatherState {
+  tempC: number;
+  condition: string;
+  city: string | null;
+}

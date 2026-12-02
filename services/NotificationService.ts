@@ -1,111 +1,102 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import {
-  WAKING_START_HOUR,
-  WAKING_END_HOUR,
+  COLORS,
   REMINDER_MESSAGES,
-} from "../constants";
+  WAKING_END_HOUR,
+  WAKING_START_HOUR,
+} from "@/constants";
 
+const CHANNEL_ID = "default";
+const isSupported = Platform.OS !== "web";
 
-export const setupNotificationChannel = async () => {
-  if (Platform.OS === "web") return;
+export const configureNotifications = () => {
+  if (!isSupported) return;
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+};
 
+/** Creates the Android channel and asks for permission once (never re-prompts). */
+export const initNotifications = async (): Promise<void> => {
+  if (!isSupported) return;
   try {
     if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync("default", {
+      await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
         name: "Hydration Reminders",
         importance: Notifications.AndroidImportance.DEFAULT,
         vibrationPattern: [0, 150, 150, 150],
-        lightColor: "#0ea5e9",
+        lightColor: COLORS.primary,
         sound: "default",
       });
     }
+    const current = await Notifications.getPermissionsAsync();
+    if (!current.granted && current.canAskAgain) {
+      await Notifications.requestPermissionsAsync();
+    }
   } catch (error) {
-    console.error("Failed to setup notification channel:", error);
+    if (__DEV__) console.warn("Notification setup failed:", error);
   }
 };
 
+// Serialise rescheduling so rapid setting changes can't interleave.
 let isRescheduling = false;
 let pendingInterval: number | null = null;
 
-export const rescheduleAllReminders = async (intervalMinutes: number) => {
-  if (Platform.OS === "web") return;
+/**
+ * Replaces all reminders with daily repeating ones every `intervalMinutes`
+ * inside waking hours. `0` turns reminders off.
+ */
+export const rescheduleAllReminders = async (intervalMinutes: number): Promise<void> => {
+  if (!isSupported) return;
 
   if (isRescheduling) {
     pendingInterval = intervalMinutes;
     return;
   }
-
   isRescheduling = true;
 
   try {
-    // 1. Clear previous scheduled notifications
     await Notifications.cancelAllScheduledNotificationsAsync();
+    if (intervalMinutes <= 0) return;
 
-    // If notifications turned off (<= 0), stop here
-    if (intervalMinutes <= 0) {
-      return;
-    }
+    const start = WAKING_START_HOUR * 60;
+    const end = WAKING_END_HOUR * 60;
+    const jobs: Promise<string>[] = [];
 
-    // 2. Schedule daily repeating reminders for waking hours (WAKING_START_HOUR to WAKING_END_HOUR)
-    let currentOffsetMinutes = 0;
-    const totalMinutes = (WAKING_END_HOUR - WAKING_START_HOUR) * 60;
-    const promises: Promise<string>[] = [];
-    let messageIndex = 0;
+    for (let t = start, i = 0; t <= end; t += intervalMinutes, i++) {
+      const hour = Math.floor(t / 60);
+      const minute = t % 60;
+      const message = REMINDER_MESSAGES[i % REMINDER_MESSAGES.length];
 
-    while (currentOffsetMinutes <= totalMinutes) {
-      const totalMinutesFromStart = WAKING_START_HOUR * 60 + currentOffsetMinutes;
-      const hour = Math.floor(totalMinutesFromStart / 60);
-      const minute = totalMinutesFromStart % 60;
-
-      const reminder = REMINDER_MESSAGES[messageIndex % REMINDER_MESSAGES.length];
-      messageIndex++;
-
-      promises.push(
+      jobs.push(
         Notifications.scheduleNotificationAsync({
-          identifier: `aquaflow-daily-reminder-${hour}-${minute}`,
-          content: {
-            title: reminder.title,
-            body: reminder.body,
-            sound: "default",
-          },
+          identifier: `aquaflow-reminder-${hour}-${minute}`,
+          content: { title: message.title, body: message.body, sound: "default" },
           trigger: {
             type: Notifications.SchedulableTriggerInputTypes.DAILY,
             hour,
             minute,
-            channelId: "default",
+            channelId: CHANNEL_ID,
           },
-        })
+        }),
       );
-
-      currentOffsetMinutes += intervalMinutes;
     }
 
-    await Promise.all(promises);
+    await Promise.all(jobs);
   } catch (error) {
-    console.error("Failed to reschedule reminders:", error);
+    if (__DEV__) console.warn("Failed to reschedule reminders:", error);
   } finally {
     isRescheduling = false;
     if (pendingInterval !== null) {
-      const nextInterval = pendingInterval;
+      const next = pendingInterval;
       pendingInterval = null;
-      await rescheduleAllReminders(nextInterval);
+      await rescheduleAllReminders(next);
     }
   }
 };
-
-export const sendQuickLogConfirmation = async (amount: number) => {
-  if (Platform.OS === "web") return;
-  await Notifications.scheduleNotificationAsync({
-    content: {
-      title: "Water logged",
-      body: `Added ${amount}ml.`,
-      sound: "default",
-    },
-    trigger: null,
-  });
-};
-
-
-
-

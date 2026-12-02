@@ -1,68 +1,58 @@
 import "@/global.css";
-import * as Location from "expo-location";
-import * as Notifications from "expo-notifications";
-import * as SplashScreen from "expo-splash-screen";
+
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { Toast } from "../components/ui/Toast";
+import { AppState } from "react-native";
+
+import { Toast } from "@/components/ui/Toast";
+import { COLORS } from "@/constants";
+import { requestLocationPermission } from "@/services/LocationService";
 import {
-  setupNotificationChannel,
+  configureNotifications,
+  initNotifications,
   rescheduleAllReminders,
 } from "@/services/NotificationService";
 import { useHydrationStore } from "@/store/hydrationStore";
+import { useWeatherStore } from "@/store/weatherStore";
 
-SplashScreen.preventAutoHideAsync().catch(() => {
-  /* Prevent crash on web/unsupported platforms */
-});
+SplashScreen.preventAutoHideAsync().catch(() => {});
+configureNotifications();
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+const bootstrap = async () => {
+  // Permission prompts run one after another — Android can only show one at a time.
+  await initNotifications();
+  await rescheduleAllReminders(useHydrationStore.getState().reminderInterval);
+  await requestLocationPermission();
+  await useWeatherStore.getState().refresh();
+};
 
 export default function RootLayout() {
   useEffect(() => {
-    const initNotificationsAndPermissions = async () => {
-      // 1. Notification Permissions
-      const { status: notifStatus } = await Notifications.getPermissionsAsync();
-      if (notifStatus !== "granted") {
-        await Notifications.requestPermissionsAsync();
-      }
+    // The store hydrates synchronously from MMKV, so the UI is ready immediately.
+    useHydrationStore.getState().checkDayReset();
+    SplashScreen.hideAsync().catch(() => {});
+    bootstrap();
 
-      // 2. Setup Notification Channel
-      await setupNotificationChannel();
-
-      // 3. Reschedule Reminders once on app start
-      const reminderInterval = useHydrationStore.getState().reminderInterval;
-      await rescheduleAllReminders(reminderInterval || 60);
-
-      // 4. Location Permissions
-      const { status: locStatus } =
-        await Location.requestForegroundPermissionsAsync();
-      if (locStatus !== "granted") {
-        console.log("Location permission denied—weather features disabled.");
-      }
-    };
-
-    initNotificationsAndPermissions();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      useHydrationStore.getState().checkDayReset();
+      useWeatherStore.getState().refresh();
+    });
+    return () => subscription.remove();
   }, []);
 
   return (
     <>
-      <StatusBar style="dark" translucent />
+      <StatusBar style="dark" />
       <Stack
         screenOptions={{
           headerShown: false,
-          contentStyle: { backgroundColor: "#f0f9ff" },
+          contentStyle: { backgroundColor: COLORS.canvas },
         }}
       />
       <Toast />
     </>
   );
 }
-

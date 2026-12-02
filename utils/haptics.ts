@@ -1,143 +1,48 @@
 import * as Haptics from "expo-haptics";
-import { BeverageType } from "../types";
+import { Platform } from "react-native";
+import { useHydrationStore } from "@/store/hydrationStore";
+import { BeverageType } from "@/types";
 
-let globalHapticsEnabled = true;
+const { ImpactFeedbackStyle: Impact, NotificationFeedbackType: Notify } = Haptics;
 
-export const setGlobalHapticsEnabled = (enabled: boolean) => {
-  globalHapticsEnabled = enabled;
+// Read the persisted preference directly so it is always correct after a restart.
+const isEnabled = () =>
+  Platform.OS !== "web" && useHydrationStore.getState().hapticsEnabled;
+
+const impact = (style: Haptics.ImpactFeedbackStyle) => {
+  if (!isEnabled()) return;
+  Haptics.impactAsync(style).catch(() => {
+    /* device without a haptic engine */
+  });
 };
 
-const isHapticsEnabled = (): boolean => {
-  return globalHapticsEnabled;
+const impactAfter = (style: Haptics.ImpactFeedbackStyle, delayMs: number) =>
+  setTimeout(() => impact(style), delayMs);
+
+export const hapticLight = () => impact(Impact.Light);
+export const hapticMedium = () => impact(Impact.Medium);
+export const hapticHeavy = () => impact(Impact.Heavy);
+
+export const hapticWarning = () => {
+  if (!isEnabled()) return;
+  Haptics.notificationAsync(Notify.Warning).catch(() => {});
 };
 
-/**
- * Trigger subtle UI interaction feedback (button press, tab change, chip select)
- */
-export const hapticLight = async () => {
-  if (!isHapticsEnabled()) return;
-  try {
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  } catch {
-    /* Ignore on platforms without haptic engines */
+/** A small tactile signature per drink. */
+export const hapticBeverage = (type: BeverageType) => {
+  switch (type) {
+    case "coffee":
+      impact(Impact.Light);
+      impactAfter(Impact.Light, 75);
+      break;
+    case "electrolyte":
+      impact(Impact.Heavy);
+      impactAfter(Impact.Medium, 90);
+      break;
+    case "juice":
+      impact(Impact.Medium);
+      break;
+    default:
+      impact(Impact.Light);
   }
 };
-
-/**
- * Trigger medium UI interaction feedback (quick log, toggle switch)
- */
-export const hapticMedium = async () => {
-  if (!isHapticsEnabled()) return;
-  try {
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  } catch {
-    /* Ignore */
-  }
-};
-
-/**
- * Trigger heavy impact feedback (custom confirm, large container log)
- */
-export const hapticHeavy = async () => {
-  if (!isHapticsEnabled()) return;
-  try {
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-  } catch {
-    /* Ignore */
-  }
-};
-
-/**
- * Container & Beverage specific tactile signature
- * - Water: Crisp, clean light pulse
- * - Coffee: Warm caffeine double-pulse
- * - Tea: Gentle soft pulse
- * - Juice: Crisp medium bounce
- * - Electrolyte: Energetic heavy surge
- */
-export const hapticBeverage = async (type: BeverageType = "water") => {
-  if (!isHapticsEnabled()) return;
-  try {
-    switch (type) {
-      case "coffee":
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        setTimeout(() => {
-          if (isHapticsEnabled()) {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          }
-        }, 75);
-        break;
-
-      case "electrolyte":
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        setTimeout(() => {
-          if (isHapticsEnabled()) {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          }
-        }, 90);
-        break;
-
-      case "juice":
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        break;
-
-      case "tea":
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        break;
-
-      case "water":
-      default:
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        break;
-    }
-  } catch {
-    /* Ignore */
-  }
-};
-
-/**
- * Milestone or Goal celebration burst
- */
-export const hapticCelebration = async () => {
-  if (!isHapticsEnabled()) return;
-  try {
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setTimeout(() => {
-      if (isHapticsEnabled()) {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-      }
-    }, 120);
-    setTimeout(() => {
-      if (isHapticsEnabled()) {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      }
-    }, 240);
-  } catch {
-    /* Ignore */
-  }
-};
-
-/**
- * Trigger success notification feedback (achievement unlocked, etc.)
- */
-export const hapticSuccess = async () => {
-  if (!isHapticsEnabled()) return;
-  try {
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-  } catch {
-    /* Ignore */
-  }
-};
-
-/**
- * Trigger warning notification feedback (undo log, reset intake, etc.)
- */
-export const hapticWarning = async () => {
-  if (!isHapticsEnabled()) return;
-  try {
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-  } catch {
-    /* Ignore */
-  }
-};
-

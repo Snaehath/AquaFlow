@@ -1,177 +1,170 @@
-// types & storage
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+import {
+  DEFAULT_PROFILE,
+  DEFAULT_QUICK_PRESETS,
+  DEFAULT_REMINDER_INTERVAL,
+  HISTORY_RETENTION_DAYS,
+  WEIGHT_MAX_KG,
+  WEIGHT_MIN_KG,
+} from "@/constants";
+import { rescheduleAllReminders } from "@/services/NotificationService";
+import { mmkvStorage } from "@/services/storage";
 import {
   BeverageType,
   DailyHistoryEntry,
   HydrationLog,
   QuickPreset,
+  UserProfile,
 } from "@/types";
+import { getTodayString } from "@/utils/date";
+import { sumLogs } from "@/utils/hydration";
 
-// libraries
-import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
-
-// utils & services
-import { rescheduleAllReminders } from "@/services/NotificationService";
-import { mmkvStorage } from "@/services/storage";
-import { getTodayString, getWeekStart } from "@/utils/date";
-import { hapticBeverage, setGlobalHapticsEnabled } from "@/utils/haptics";
-
-export const DEFAULT_QUICK_PRESETS: QuickPreset[] = [
-  { id: "preset_1", label: "Glass", amount: 250, type: "water" },
-  { id: "preset_2", label: "Coffee", amount: 350, type: "coffee" },
-  { id: "preset_3", label: "Bottle", amount: 500, type: "water" },
-  { id: "preset_4", label: "Electrolytes", amount: 500, type: "electrolyte" },
-];
-
-// store interface
-interface HydrationStore {
-  intake: number;
+interface PersistedState {
+  /** Today's drinks, newest first. Today's total is always derived from these. */
   logs: HydrationLog[];
+  /** The local date `logs` belong to. */
   lastDate: string;
-  weeklyVolume: number;
-  lastWeekReset: string;
-  alwaysNotify: boolean;
+  /** Totals for previous days. */
+  weeklyHistory: DailyHistoryEntry[];
+  profile: UserProfile;
   reminderInterval: number;
   hapticsEnabled: boolean;
-  weeklyHistory: DailyHistoryEntry[];
   quickPresets: QuickPreset[];
+}
 
-  // actions
-  addIntake: (amount: number, type?: BeverageType) => Promise<void>;
+interface HydrationStore extends PersistedState {
+  /** Adds a drink and returns its id (used for precise undo). */
+  addIntake: (amount: number, type?: BeverageType) => string;
   removeLog: (id: string) => void;
   resetIntake: () => void;
+  /** Rolls today's logs into history when the calendar day has changed. */
   checkDayReset: () => void;
-  setAlwaysNotify: (enabled: boolean) => void;
+  updateProfile: (updates: Partial<UserProfile>) => void;
   setReminderInterval: (minutes: number) => Promise<void>;
   setHapticsEnabled: (enabled: boolean) => void;
   updateQuickPreset: (index: number, preset: QuickPreset) => void;
-  resetQuickPresets: () => void;
   clearAllData: () => void;
 }
+
+const LEGACY_PROFILE_KEY = "AQUAFLOW_USER_PROFILE";
+
+const createInitialState = (): PersistedState => ({
+  logs: [],
+  lastDate: getTodayString(),
+  weeklyHistory: [],
+  profile: DEFAULT_PROFILE,
+  reminderInterval: DEFAULT_REMINDER_INTERVAL,
+  hapticsEnabled: true,
+  quickPresets: DEFAULT_QUICK_PRESETS,
+});
+
+const createId = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+const clampWeight = (kg: number) =>
+  Math.min(WEIGHT_MAX_KG, Math.max(WEIGHT_MIN_KG, kg));
+
+const sanitizeProfile = (raw: Partial<UserProfile> | null | undefined): UserProfile => ({
+  weight: typeof raw?.weight === "number" ? clampWeight(raw.weight) : DEFAULT_PROFILE.weight,
+  activityLevel:
+    raw?.activityLevel === 1.2 || raw?.activityLevel === 1.5 ? raw.activityLevel : 1,
+  tempUnit: raw?.tempUnit === "F" ? "F" : "C",
+});
 
 export const useHydrationStore = create<HydrationStore>()(
   persist(
     (set, get) => ({
-      intake: 0,
-      logs: [],
-      lastDate: getTodayString(),
-      weeklyVolume: 0,
-      lastWeekReset: getWeekStart(),
-      alwaysNotify: false,
-      reminderInterval: 90,
-      hapticsEnabled: true,
-      weeklyHistory: [],
-      quickPresets: DEFAULT_QUICK_PRESETS,
+      ...createInitialState(),
 
-      setAlwaysNotify: (enabled: boolean) => set({ alwaysNotify: enabled }),
+      addIntake: (amount, type = "water") => {
+        get().checkDayReset();
+        const log: HydrationLog = { id: createId(), amount, type, timestamp: Date.now() };
+        set((s) => ({ logs: [log, ...s.logs] }));
+        return log.id;
+      },
 
-      setReminderInterval: async (minutes: number) => {
+      removeLog: (id) => set((s) => ({ logs: s.logs.filter((l) => l.id !== id) })),
+
+      resetIntake: () => set({ logs: [] }),
+
+      checkDayReset: () => {
+        const today = getTodayString();
+        const { lastDate, logs, weeklyHistory } = get();
+        if (lastDate === today) return;
+
+        const volume = sumLogs(logs);
+        const history = weeklyHistory.filter((h) => h.date !== lastDate);
+        if (volume > 0) history.push({ date: lastDate, volume });
+        history.sort((a, b) => a.date.localeCompare(b.date));
+
+        set({
+          logs: [],
+          lastDate: today,
+          weeklyHistory: history.slice(-HISTORY_RETENTION_DAYS),
+        });
+      },
+
+      updateProfile: (updates) =>
+        set((s) => ({ profile: sanitizeProfile({ ...s.profile, ...updates }) })),
+
+      setReminderInterval: async (minutes) => {
         set({ reminderInterval: minutes });
         await rescheduleAllReminders(minutes);
       },
 
-      setHapticsEnabled: (enabled: boolean) => {
-        setGlobalHapticsEnabled(enabled);
-        set({ hapticsEnabled: enabled });
-      },
+      setHapticsEnabled: (enabled) => set({ hapticsEnabled: enabled }),
 
-      updateQuickPreset: (index: number, preset: QuickPreset) => {
-        const presets = [...(get().quickPresets || DEFAULT_QUICK_PRESETS)];
-        if (index >= 0 && index < presets.length) {
-          presets[index] = preset;
-          set({ quickPresets: presets });
-        }
-      },
-
-      resetQuickPresets: () => set({ quickPresets: DEFAULT_QUICK_PRESETS }),
-
-      clearAllData: () =>
-        set({
-          intake: 0,
-          logs: [],
-          lastDate: getTodayString(),
-          weeklyVolume: 0,
-          lastWeekReset: getWeekStart(),
-          alwaysNotify: false,
-          reminderInterval: 90,
-          hapticsEnabled: true,
-          weeklyHistory: [],
-          quickPresets: DEFAULT_QUICK_PRESETS,
+      updateQuickPreset: (index, preset) =>
+        set((s) => {
+          if (index < 0 || index >= s.quickPresets.length) return s;
+          const quickPresets = [...s.quickPresets];
+          quickPresets[index] = preset;
+          return { quickPresets };
         }),
 
-      checkDayReset: () => {
-        const today = getTodayString();
-        const currentWeek = getWeekStart();
-        const state = get();
-
-        const updates: Partial<HydrationStore> = {};
-
-        if (state.lastDate !== today) {
-          // Save yesterday's entry to weeklyHistory
-          const yesterdayEntry: DailyHistoryEntry = {
-            date: state.lastDate,
-            volume: state.intake,
-          };
-          const cleanHistory = (state.weeklyHistory || []).filter(
-            (h) => h.date !== state.lastDate,
-          );
-          const newHistory = [...cleanHistory, yesterdayEntry].slice(-7);
-
-          updates.intake = 0;
-          updates.logs = [];
-          updates.lastDate = today;
-          updates.weeklyHistory = newHistory;
-        }
-
-        if (state.lastWeekReset !== currentWeek) {
-          updates.weeklyVolume = 0;
-          updates.lastWeekReset = currentWeek;
-        } else if (state.weeklyVolume === 0 && state.intake > 0) {
-          updates.weeklyVolume = state.intake;
-        }
-
-        if (Object.keys(updates).length > 0) {
-          set(updates);
-        }
-      },
-
-      addIntake: async (amount, type = "water") => {
-        const newLog: HydrationLog = {
-          id: Math.random().toString(36).substring(7),
-          amount,
-          type,
-          timestamp: Date.now(),
-        };
-
-        set((state) => ({
-          intake: state.intake + amount,
-          weeklyVolume: state.weeklyVolume + amount,
-          logs: [newLog, ...state.logs],
-        }));
-
-        await hapticBeverage(type);
-      },
-
-      removeLog: (id) => {
-        set((state) => {
-          const logToRemove = state.logs.find((l) => l.id === id);
-          if (!logToRemove) return state;
-
-          return {
-            intake: Math.max(0, state.intake - logToRemove.amount),
-            weeklyVolume: Math.max(0, state.weeklyVolume - logToRemove.amount),
-            logs: state.logs.filter((l) => l.id !== id),
-          };
-        });
-      },
-
-      resetIntake: () => {
-        set({ intake: 0, logs: [] });
+      clearAllData: () => {
+        set(createInitialState());
+        rescheduleAllReminders(DEFAULT_REMINDER_INTERVAL);
       },
     }),
     {
       name: "hydration-storage",
+      version: 1,
       storage: createJSONStorage(() => mmkvStorage),
+      partialize: (s): PersistedState => ({
+        logs: s.logs,
+        lastDate: s.lastDate,
+        weeklyHistory: s.weeklyHistory,
+        profile: s.profile,
+        reminderInterval: s.reminderInterval,
+        hapticsEnabled: s.hapticsEnabled,
+        quickPresets: s.quickPresets,
+      }),
+      migrate: (persisted, version) => {
+        const state = { ...(persisted as Record<string, unknown>) };
+
+        if (version < 1) {
+          // v0 stored the profile under its own key and kept redundant totals.
+          let legacyProfile: Partial<UserProfile> | null = null;
+          try {
+            const raw = mmkvStorage.getItem(LEGACY_PROFILE_KEY);
+            legacyProfile = raw ? JSON.parse(raw) : null;
+          } catch {
+            legacyProfile = null;
+          }
+          state.profile = sanitizeProfile(legacyProfile);
+          mmkvStorage.removeItem(LEGACY_PROFILE_KEY);
+
+          delete state.intake;
+          delete state.weeklyVolume;
+          delete state.lastWeekReset;
+          delete state.alwaysNotify;
+        }
+
+        return state as unknown as PersistedState;
+      },
     },
   ),
 );

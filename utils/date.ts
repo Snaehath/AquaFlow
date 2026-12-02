@@ -1,32 +1,47 @@
-export const getTodayString = (): string => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
-    date.getDate(),
-  ).padStart(2, "0")}`;
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Local-time calendar key (YYYY-MM-DD). Never use toISOString() for this: it is UTC. */
+export const toDateKey = (date: Date): string =>
+  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+export const getTodayString = (): string => toDateKey(new Date());
+
+export interface WeekDay {
+  dateKey: string;
+  label: string;
+  isToday: boolean;
+  isFuture: boolean;
+}
+
+const WEEK_LABELS = ["M", "T", "W", "T", "F", "S", "S"];
+
+/** Monday → Sunday of the current local week. */
+export const getCurrentWeek = (now: Date = new Date()): WeekDay[] => {
+  const todayKey = toDateKey(now);
+  const offsetToMonday = (now.getDay() + 6) % 7;
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offsetToMonday);
+
+  return WEEK_LABELS.map((label, i) => {
+    const day = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+    const dateKey = toDateKey(day);
+    return {
+      dateKey,
+      label,
+      isToday: dateKey === todayKey,
+      isFuture: dateKey > todayKey,
+    };
+  });
 };
 
-export const getYesterdayString = (): string => {
-  const date = new Date();
-  date.setDate(date.getDate() - 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
-    date.getDate(),
-  ).padStart(2, "0")}`;
-};
-
-export const getWeekStart = (): string => {
-  const d = new Date();
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  const start = new Date(d.setDate(diff));
-  return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(
-    start.getDate(),
-  ).padStart(2, "0")}`;
-};
-
-export const formatDate = (date: Date): string => {
-  return date.toLocaleDateString("en-US", {
+export const formatDate = (date: Date): string =>
+  date.toLocaleDateString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
   });
-};
+
+export const formatTime = (timestamp: number): string =>
+  new Date(timestamp).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });

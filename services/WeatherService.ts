@@ -1,48 +1,41 @@
-export type WeatherData = {
-  temp: number; // in Fahrenheit
+export interface WeatherData {
+  tempC: number;
   condition: string;
-};
+}
 
 const API_KEY = process.env.EXPO_PUBLIC_WEATHER_API_KEY;
+const TIMEOUT_MS = 8000;
 
-export const getWeatherData = async (latitude: number, longitude: number): Promise<WeatherData> => {
-  if (!API_KEY || API_KEY === "your_openweather_api_key_here") {
-    console.warn("Weather API Key missing. Using mock fallback.");
-    return {
-      temp: 72,
-      condition: "Perfect 🌿",
-    };
-  }
+/**
+ * Current conditions from OpenWeather. Returns null when no key is configured
+ * or the request fails — the UI simply hides the weather line rather than
+ * showing made-up numbers.
+ */
+export const getWeatherData = async (
+  latitude: number,
+  longitude: number,
+): Promise<WeatherData | null> => {
+  if (!API_KEY) return null;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   try {
-    const response = await fetch(
-      `https://api.openweathermap.org/data/2.5/weather?lat=${latitude}&lon=${longitude}&appid=${API_KEY}&units=imperial`
-    );
-    
-    if (!response.ok) {
-      const errorData = await response.json();
-      console.error("Weather API Error:", errorData.message || response.statusText);
-      throw new Error(`Weather API returned ${response.status}`);
-    }
+    const url =
+      `https://api.openweathermap.org/data/2.5/weather` +
+      `?lat=${latitude.toFixed(2)}&lon=${longitude.toFixed(2)}&units=metric&appid=${API_KEY}`;
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error(`Weather API returned ${response.status}`);
 
     const data = await response.json();
+    const tempC = data?.main?.temp;
+    if (typeof tempC !== "number") throw new Error("Unexpected weather payload");
 
-    if (!data.main || !data.weather) {
-      throw new Error("Invalid weather data structure received");
-    }
-
-    const temp = data.main.temp;
-    const condition = data.weather[0].main;
-
-    return {
-      temp,
-      condition,
-    };
+    return { tempC, condition: data.weather?.[0]?.main ?? "" };
   } catch (error) {
-    console.error("Weather fetch failed:", error);
-    return {
-      temp: 70,
-      condition: "Unknown ☁️",
-    };
+    if (__DEV__) console.warn("Weather fetch failed:", error);
+    return null;
+  } finally {
+    clearTimeout(timeout);
   }
 };

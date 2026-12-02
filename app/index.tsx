@@ -1,194 +1,83 @@
-// libraries
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  ScrollView,
-  View,
-} from "react-native";
-import {
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
-import { SafeAreaView } from "react-native-safe-area-context";
+import React, { useState } from "react";
+import { Alert, ScrollView, View } from "react-native";
 
-// store & hooks
-import { useHydration } from "../hooks/useHydration";
-import * as SplashScreen from "expo-splash-screen";
-
-// constants & components
-import { BeverageType } from "@/types";
-import { hapticLight, hapticWarning } from "@/utils/haptics";
-import QuickAdd from "../components/QuickAdd";
-
-// hydration components
-import HydrationHeader from "../components/hydration/HydrationHeader";
-import ProgressSection from "../components/hydration/ProgressSection";
-import WeatherCard from "../components/hydration/WeatherCard";
-import CustomLogModal from "../components/hydration/CustomLogModal";
-import { useToastStore } from "@/store/toastStore";
-import { Confetti } from "../components/ui/Confetti";
+import CustomLogModal from "@/components/hydration/CustomLogModal";
+import HydrationHeader from "@/components/hydration/HydrationHeader";
+import ProgressSection from "@/components/hydration/ProgressSection";
+import QuickAdd from "@/components/hydration/QuickAdd";
+import WeatherCard from "@/components/hydration/WeatherCard";
+import Screen from "@/components/ui/Screen";
+import StarBurst from "@/components/ui/StarBurst";
+import { DEFAULT_LOG_ML } from "@/constants";
+import { useBottleCelebration } from "@/hooks/useBottleCelebration";
+import { useHydration } from "@/hooks/useHydration";
+import { useLogDrink } from "@/hooks/useLogDrink";
+import { useHydrationStore } from "@/store/hydrationStore";
+import { useWeatherStore } from "@/store/weatherStore";
+import { hapticWarning } from "@/utils/haptics";
 
 const Dashboard = () => {
-  // hydration hook
   const {
-    actualIntake,
-    addIntake,
-    resetIntake,
-    isLoading,
+    intake,
     progress,
-    completedBottles,
-    weather,
     dailyReference,
+    completedBottles,
     lastBeverageType,
-    logs,
-    removeLog,
     profile,
   } = useHydration();
-
-  // local state & refs
+  const weather = useWeatherStore((s) => s.weather);
+  const resetIntake = useHydrationStore((s) => s.resetIntake);
+  const { logDrink, undo } = useLogDrink();
+  const celebrating = useBottleCelebration(completedBottles, () => undo());
   const [showCustomLog, setShowCustomLog] = useState(false);
-  const [showConfetti, setShowConfetti] = useState(false);
-  const showToast = useToastStore((s) => s.showToast);
-  const prevCompletedBottles = useRef(completedBottles);
 
-  // Hide splash screen when loading completes
-  useEffect(() => {
-    if (!isLoading) {
-      SplashScreen.hideAsync().catch(() => {
-        /* Ignore error if splash screen is already hidden */
-      });
-    }
-  }, [isLoading]);
-
-  // Confetti celebration when a bottle volume is completed
-  useEffect(() => {
-    if (completedBottles > prevCompletedBottles.current) {
-      hapticLight();
-      setShowConfetti(true);
-      showToast({
-        title: "Bottle filled 💧",
-        description: "Recorded toward today's hydration.",
-        variant: "success",
-        duration: 2500,
-      });
-      const timer = setTimeout(() => setShowConfetti(false), 2000);
-      prevCompletedBottles.current = completedBottles;
-      return () => clearTimeout(timer);
-    }
-    prevCompletedBottles.current = completedBottles;
-  }, [completedBottles, showToast]);
-
-  // Pulsing hint animation
-  const hintOpacity = useSharedValue(0);
-  const hintStyle = useAnimatedStyle(() => ({ opacity: hintOpacity.value }));
-
-  useEffect(() => {
-    if (!isLoading && actualIntake === 0 && logs.length === 0) {
-      hintOpacity.value = withRepeat(
-        withSequence(
-          withTiming(1, { duration: 800 }),
-          withTiming(0.3, { duration: 800 }),
-        ),
-        -1,
-        true,
-      );
-    } else {
-      hintOpacity.value = withTiming(0, { duration: 300 });
-    }
-  }, [isLoading, actualIntake, logs.length, hintOpacity]);
-
-  const handleUndo = useCallback(() => {
-    if (logs.length > 0) {
-      removeLog(logs[0].id);
-      hapticWarning();
-    }
-  }, [logs, removeLog]);
-
-  const handleAdd = useCallback(
-    (amount: number, type: BeverageType = "water") => {
-      addIntake(amount, type);
-      const beverageName = type.charAt(0).toUpperCase() + type.slice(1);
-      showToast({
-        title: `${beverageName} Logged`,
-        description: `Successfully added ${amount}ml of ${type}.`,
-        variant: "success",
-        action: {
-          label: "Undo",
-          onPress: handleUndo,
-        },
-      });
-    },
-    [addIntake, showToast, handleUndo],
-  );
-
-  const handleReset = useCallback(() => {
+  const confirmReset = () => {
     hapticWarning();
-    Alert.alert(
-      "Reset today's intake?",
-      "This will permanently clear all logs for today. This cannot be undone.",
-      [
-        { text: "Cancel", style: "cancel" },
-        { text: "Reset", style: "destructive", onPress: () => resetIntake() },
-      ],
-    );
-  }, [resetIntake]);
-
-  if (isLoading) {
-    return (
-      <View className="flex-1 items-center justify-center bg-sky-50">
-        <ActivityIndicator size="large" color="#0ea5e9" />
-      </View>
-    );
-  }
+    Alert.alert("Reset today?", "Today's drinks will be cleared.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Reset", style: "destructive", onPress: resetIntake },
+    ]);
+  };
 
   return (
-    <SafeAreaView className="flex-1 bg-sky-50">
+    <Screen>
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, justifyContent: "space-between" }}
-        className="px-6"
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: "space-between",
+          paddingHorizontal: 24,
+        }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={{ flexGrow: 1, justifyContent: "space-between" }}>
-          <View>
-            <HydrationHeader />
-
-            <ProgressSection
-              progress={progress}
-              lastBeverageType={lastBeverageType}
-              actualIntake={actualIntake}
-              dailyReference={dailyReference}
-              completedBottles={completedBottles}
-              onAdd={handleAdd}
-              onReset={handleReset}
-              hintStyle={hintStyle}
-            />
-
-            <WeatherCard weather={weather} profile={profile} />
-          </View>
-
-          <View>
-            <QuickAdd
-              onAdd={handleAdd}
-              onOpenCustom={() => setShowCustomLog(true)}
-            />
-          </View>
+        <View>
+          <HydrationHeader />
+          <ProgressSection
+            intake={intake}
+            progress={progress}
+            dailyReference={dailyReference}
+            completedBottles={completedBottles}
+            lastBeverageType={lastBeverageType}
+            onTapBottle={() => logDrink(DEFAULT_LOG_ML, "water")}
+            onReset={confirmReset}
+          />
+          <WeatherCard weather={weather} unit={profile.tempUnit} />
         </View>
+
+        <QuickAdd
+          onAdd={logDrink}
+          onOpenCustom={() => setShowCustomLog(true)}
+        />
       </ScrollView>
 
       <CustomLogModal
         visible={showCustomLog}
         onClose={() => setShowCustomLog(false)}
-        onConfirm={(amount, type) => handleAdd(amount, type)}
+        onConfirm={logDrink}
       />
 
-      {showConfetti && <Confetti />}
-    </SafeAreaView>
+      {celebrating && <StarBurst />}
+    </Screen>
   );
 };
 
 export default Dashboard;
-
